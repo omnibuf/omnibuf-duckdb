@@ -1,132 +1,141 @@
 {
-  "generated_at": "2027-01-01T08:09:24.473789+00:00",
+  "generated_at": "2027-01-01T08:20:10.683752+00:00",
   "duckdb_version": "v2.0.1 (Cyanoptera) 8d78114e90",
   "platform": "darwin_arm64",
   "rows": 1000000,
-  "runs_per_query": 5,
+  "runs_per_query": 3,
   "storage": {
     "uncompressed_bytes": {
       "omnibuf_shared": 372375000,
       "omnibuf_field0": 636375000,
       "json": 801375000,
       "omnibuf_shared_vs_json_ratio": 0.465,
-      "omnibuf_field0_vs_json_ratio": 0.794
+      "omnibuf_field0_vs_json_ratio": 0.794,
+      "protobuf": 339375000
     },
     "avg_row_bytes": {
       "omnibuf_shared": 372.4,
       "omnibuf_field0": 636.4,
-      "json": 801.4
+      "json": 801.4,
+      "protobuf": 339.4
     },
     "duckdb_file_bytes": {
       "omnibuf_shared": 120336384,
       "omnibuf_field0": 268447744,
       "json": 226504704,
       "omnibuf_shared_vs_json_ratio": 0.531,
-      "omnibuf_field0_vs_json_ratio": 1.185
+      "omnibuf_field0_vs_json_ratio": 1.185,
+      "protobuf": 100937728
     }
   },
   "queries": {
     "filter_count_omnibuf_numeric": {
-      "median_ms": 68.0,
+      "median_ms": 65.0,
       "runs_ms": [
-        60.0,
-        68.0,
-        73.0,
-        84.0,
-        62.0
+        88.0,
+        65.0,
+        59.0
       ],
-      "rows_per_sec": 14705882,
+      "rows_per_sec": 15384615,
       "sample_output": "125000"
     },
     "filter_count_omnibuf_field0_numeric": {
-      "median_ms": 118.0,
+      "median_ms": 172.0,
       "runs_ms": [
-        104.0,
-        118.0,
-        97.0,
-        121.0,
-        124.0
+        204.0,
+        143.0,
+        172.0
       ],
-      "rows_per_sec": 8474576,
+      "rows_per_sec": 5813953,
       "sample_output": "125000"
     },
     "filter_count_omnibuf_field0_named": {
-      "median_ms": 465.0,
+      "median_ms": 488.0,
       "runs_ms": [
-        526.0,
-        356.0,
-        334.0,
-        465.0,
-        483.0
+        683.0,
+        488.0,
+        360.0
       ],
-      "rows_per_sec": 2150538,
+      "rows_per_sec": 2049180,
       "sample_output": "125000"
     },
     "filter_count_json_extract_string": {
-      "median_ms": 193.0,
+      "median_ms": 161.0,
       "runs_ms": [
-        172.0,
-        181.0,
-        193.0,
-        203.0,
-        205.0
+        161.0,
+        237.0,
+        138.0
       ],
-      "rows_per_sec": 5181347,
+      "rows_per_sec": 6211180,
       "sample_output": "125000"
     },
     "group_by_omnibuf_numeric": {
-      "median_ms": 60.0,
+      "median_ms": 68.0,
       "runs_ms": [
-        57.0,
-        60.0,
-        75.0,
-        57.0,
-        64.0
+        85.0,
+        68.0,
+        58.0
       ],
-      "rows_per_sec": 16666667,
-      "sample_output": "Amsterdam,125000"
+      "rows_per_sec": 14705882,
+      "sample_output": "Tokyo,125000"
     },
     "group_by_omnibuf_field0_numeric": {
-      "median_ms": 119.0,
+      "median_ms": 136.0,
       "runs_ms": [
-        78.0,
-        119.0,
-        101.0,
-        120.0,
-        125.0
+        93.0,
+        136.0,
+        142.0
       ],
-      "rows_per_sec": 8403361,
-      "sample_output": "Amsterdam,125000"
+      "rows_per_sec": 7352941,
+      "sample_output": "Tokyo,125000"
     },
     "group_by_omnibuf_field0_named": {
-      "median_ms": 443.0,
+      "median_ms": 335.0,
       "runs_ms": [
-        465.0,
-        443.0,
-        403.0,
-        407.0,
-        547.0
+        399.0,
+        335.0,
+        319.0
       ],
-      "rows_per_sec": 2257336,
-      "sample_output": "Amsterdam,125000"
+      "rows_per_sec": 2985075,
+      "sample_output": "Tokyo,125000"
     },
     "group_by_json_extract_string": {
-      "median_ms": 246.0,
+      "median_ms": 146.0,
       "runs_ms": [
-        271.0,
-        275.0,
-        213.0,
-        246.0,
-        223.0
+        146.0,
+        156.0,
+        138.0
       ],
-      "rows_per_sec": 4065041,
-      "sample_output": "Amsterdam,125000"
+      "rows_per_sec": 6849315,
+      "sample_output": "Tokyo,125000"
+    },
+    "filter_count_protoduck_protobuf": {
+      "median_ms": 8394.0,
+      "runs_ms": [
+        8901.0,
+        7468.0,
+        8394.0
+      ],
+      "rows_per_sec": 119133,
+      "sample_output": "125000"
+    },
+    "group_by_protoduck_protobuf": {
+      "median_ms": 8309.0,
+      "runs_ms": [
+        9873.0,
+        8309.0,
+        7504.0
+      ],
+      "rows_per_sec": 120351,
+      "sample_output": "Tokyo,125000"
     }
   },
   "summary": {
-    "filter_speedup_omnibuf_numeric_vs_json": 2.84,
-    "group_by_speedup_omnibuf_numeric_vs_json": 4.1,
+    "filter_speedup_omnibuf_numeric_vs_json": 2.48,
+    "group_by_speedup_omnibuf_numeric_vs_json": 2.15,
     "uncompressed_size_reduction_pct": 53.5,
-    "duckdb_file_size_reduction_pct": 46.9
+    "duckdb_file_size_reduction_pct": 46.9,
+    "filter_speedup_omnibuf_numeric_vs_protoduck": 129.14,
+    "group_by_speedup_omnibuf_numeric_vs_protoduck": 122.19
   }
 }
