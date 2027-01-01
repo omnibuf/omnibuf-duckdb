@@ -250,6 +250,7 @@ def main() -> int:
         db_bench = tmp / "bench.db"
         db_obuf_shared = tmp / "storage_omnibuf_shared.db"
         db_obuf_field0 = tmp / "storage_omnibuf_field0.db"
+        db_obuf_split = tmp / "storage_omnibuf_split.db"
         db_json = tmp / "storage_json.db"
         db_protobuf = tmp / "storage_protobuf.db"
 
@@ -354,6 +355,7 @@ WHERE omnibuf_valid(obuf_shared)
   AND omnibuf_get_text(obuf_shared, '9.3') = city_name
   AND omnibuf_get_text(obuf_field0, '9.3') = city_name
   AND omnibuf_get_text(obuf_field0, 'location.city') = city_name
+  AND omnibuf_get_text(omnibuf_strip_schema(obuf_field0), 'location.city', omnibuf_extract_schema(obuf_field0)) = city_name
   AND json_extract_string(json_text, '$.location.city') = city_name;
 
 CREATE TABLE events_obuf_shared AS
@@ -367,6 +369,14 @@ CREATE TABLE events_obuf_field0 AS
 SELECT
     i AS id,
     omnibuf_splice_uint(v.obuf_field0, 11, (9876543210 + i)::UBIGINT) AS payload
+FROM range({args.rows}) t(i)
+JOIN city_variants v ON v.idx = (i % 8);
+
+CREATE TABLE events_obuf_split AS
+SELECT
+    i AS id,
+    omnibuf_extract_schema(v.obuf_field0) AS schema,
+    omnibuf_splice_uint(omnibuf_strip_schema(v.obuf_field0), 11, (9876543210 + i)::UBIGINT) AS payload
 FROM range({args.rows}) t(i)
 JOIN city_variants v ON v.idx = (i % 8);
 
@@ -405,22 +415,24 @@ SELECT
 
         # Measure on-disk DuckDB file sizes for isolated single-table DBs
         storage_targets = [
-            ("events_obuf_shared", db_obuf_shared),
-            ("events_obuf_field0", db_obuf_field0),
-            ("events_json", db_json),
+            ("events_obuf_shared", "payload", db_obuf_shared),
+            ("events_obuf_field0", "payload", db_obuf_field0),
+            ("events_obuf_split", "schema, payload", db_obuf_split),
+            ("events_json", "payload", db_json),
         ]
         if protoduck_available:
-            storage_targets.append(("events_protobuf", db_protobuf))
-        for src_tbl, dst_db in storage_targets:
+            storage_targets.append(("events_protobuf", "payload", db_protobuf))
+        for src_tbl, cols, dst_db in storage_targets:
             run_duckdb(
                 duckdb_bin,
                 dst_db,
-                f"ATTACH '{db_bench}' AS src (READ_ONLY); CREATE TABLE t AS SELECT payload FROM src.{src_tbl}; DETACH src; CHECKPOINT;",
+                f"ATTACH '{db_bench}' AS src (READ_ONLY); CREATE TABLE t AS SELECT {cols} FROM src.{src_tbl}; DETACH src; CHECKPOINT;",
                 repo_root,
             )
 
         disk_shared_bytes = db_obuf_shared.stat().st_size
         disk_field0_bytes = db_obuf_field0.stat().st_size
+        disk_split_bytes = db_obuf_split.stat().st_size
         disk_json_bytes = db_json.stat().st_size
         disk_protobuf_bytes = db_protobuf.stat().st_size if protoduck_available else None
 
@@ -438,6 +450,10 @@ SELECT
                 "SELECT count(*) FROM events_obuf_field0 WHERE omnibuf_get_text(payload, 'location.city') = 'Frankfurt'",
                 None,
             ),
+            "filter_count_omnibuf_split_named": (
+                "SELECT count(*) FROM events_obuf_split WHERE omnibuf_get_text(payload, 'location.city', schema) = 'Frankfurt'",
+                None,
+            ),
             "filter_count_json_extract_string": (
                 "SELECT count(*) FROM events_json WHERE json_extract_string(payload, '$.location.city') = 'Frankfurt'",
                 None,
@@ -452,6 +468,10 @@ SELECT
             ),
             "group_by_omnibuf_field0_named": (
                 "SELECT omnibuf_get_text(payload, 'location.city') AS city, count(*) AS cnt FROM events_obuf_field0 GROUP BY 1 ORDER BY 1",
+                None,
+            ),
+            "group_by_omnibuf_split_named": (
+                "SELECT omnibuf_get_text(payload, 'location.city', schema) AS city, count(*) AS cnt FROM events_obuf_split GROUP BY 1 ORDER BY 1",
                 None,
             ),
             "group_by_json_extract_string": (
@@ -521,6 +541,7 @@ SELECT
             "filter_count_omnibuf_numeric",
             "filter_count_omnibuf_field0_numeric",
             "filter_count_omnibuf_field0_named",
+            "filter_count_omnibuf_split_named",
             "filter_count_json_extract_string",
         ]
         if protoduck_available:
@@ -547,18 +568,33 @@ SELECT
         disk_storage = {
             "omnibuf_shared": disk_shared_bytes,
             "omnibuf_field0": disk_field0_bytes,
+            "omnibuf_split": disk_split_bytes,
             "json": disk_json_bytes,
             "omnibuf_shared_vs_json_ratio": round(disk_shared_bytes / disk_json_bytes, 3),
             "omnibuf_field0_vs_json_ratio": round(disk_field0_bytes / disk_json_bytes, 3),
+            "omnibuf_split_vs_json_ratio": round(disk_split_bytes / disk_json_bytes, 3),
         }
         summary = {
             "filter_speedup_omnibuf_numeric_vs_json": speedup_filter,
             "group_by_speedup_omnibuf_numeric_vs_json": speedup_group,
+            "filter_speedup_omnibuf_split_vs_json": round(
+                query_results["filter_count_json_extract_string"]["median_ms"]
+                / query_results["filter_count_omnibuf_split_named"]["median_ms"],
+                2,
+            ),
+            "group_by_speedup_omnibuf_split_vs_json": round(
+                query_results["group_by_json_extract_string"]["median_ms"]
+                / query_results["group_by_omnibuf_split_named"]["median_ms"],
+                2,
+            ),
             "uncompressed_size_reduction_pct": round(
                 (1.0 - raw_shared_bytes / raw_json_bytes) * 100.0, 1
             ),
             "duckdb_file_size_reduction_pct": round(
                 (1.0 - disk_shared_bytes / disk_json_bytes) * 100.0, 1
+            ),
+            "duckdb_file_size_reduction_split_pct": round(
+                (1.0 - disk_split_bytes / disk_json_bytes) * 100.0, 1
             ),
         }
         if protoduck_available and disk_protobuf_bytes is not None:
@@ -600,7 +636,8 @@ SELECT
         )
         print(
             f"DuckDB file:  OmniBuf shared={disk_shared_bytes/1e6:.1f} MB, "
-            f"Field#0={disk_field0_bytes/1e6:.1f} MB, JSON={disk_json_bytes/1e6:.1f} MB"
+            f"Field#0={disk_field0_bytes/1e6:.1f} MB, "
+            f"Split={disk_split_bytes/1e6:.1f} MB, JSON={disk_json_bytes/1e6:.1f} MB"
         )
     return 0
 

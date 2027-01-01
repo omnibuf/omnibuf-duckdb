@@ -1,5 +1,5 @@
 {
-  "generated_at": "2027-01-01T10:52:29.196316+00:00",
+  "generated_at": "2027-01-01T11:43:37.880269+00:00",
   "duckdb_version": "v2.0.1 (Cyanoptera) 8d78114e90",
   "platform": "darwin_arm64",
   "rows": 1000000,
@@ -22,140 +22,169 @@
     "duckdb_file_bytes": {
       "omnibuf_shared": 120336384,
       "omnibuf_field0": 268709888,
+      "omnibuf_split": 120598528,
       "json": 226504704,
       "omnibuf_shared_vs_json_ratio": 0.531,
       "omnibuf_field0_vs_json_ratio": 1.186,
+      "omnibuf_split_vs_json_ratio": 0.532,
       "protobuf": 101199872
     }
   },
   "queries": {
     "filter_count_omnibuf_numeric": {
-      "median_ms": 28.0,
+      "median_ms": 24.0,
       "runs_ms": [
-        30.0,
-        26.0,
-        25.0,
-        28.0,
-        29.0
+        24.0,
+        23.0,
+        23.0,
+        24.0,
+        27.0
       ],
-      "rows_per_sec": 35714286,
+      "rows_per_sec": 41666667,
       "sample_output": "125000"
     },
     "filter_count_omnibuf_field0_numeric": {
-      "median_ms": 50.0,
-      "runs_ms": [
-        50.0,
-        51.0,
-        52.0,
-        43.0,
-        41.0
-      ],
-      "rows_per_sec": 20000000,
-      "sample_output": "125000"
-    },
-    "filter_count_omnibuf_field0_named": {
-      "median_ms": 44.0,
-      "runs_ms": [
-        42.0,
-        44.0,
-        42.0,
-        49.0,
-        47.0
-      ],
-      "rows_per_sec": 22727273,
-      "sample_output": "125000"
-    },
-    "filter_count_json_extract_string": {
-      "median_ms": 106.0,
-      "runs_ms": [
-        106.0,
-        100.0,
-        108.0,
-        114.0,
-        102.0
-      ],
-      "rows_per_sec": 9433962,
-      "sample_output": "125000"
-    },
-    "group_by_omnibuf_numeric": {
-      "median_ms": 31.0,
-      "runs_ms": [
-        38.0,
-        31.0,
-        29.0,
-        28.0,
-        32.0
-      ],
-      "rows_per_sec": 32258065,
-      "sample_output": "Tokyo,125000"
-    },
-    "group_by_omnibuf_field0_numeric": {
-      "median_ms": 37.0,
-      "runs_ms": [
-        43.0,
-        37.0,
-        36.0,
-        35.0,
-        41.0
-      ],
-      "rows_per_sec": 27027027,
-      "sample_output": "Tokyo,125000"
-    },
-    "group_by_omnibuf_field0_named": {
       "median_ms": 42.0,
       "runs_ms": [
         39.0,
-        41.0,
         42.0,
-        46.0,
-        47.0
+        41.0,
+        48.0,
+        42.0
       ],
       "rows_per_sec": 23809524,
+      "sample_output": "125000"
+    },
+    "filter_count_omnibuf_field0_named": {
+      "median_ms": 37.0,
+      "runs_ms": [
+        41.0,
+        37.0,
+        36.0,
+        37.0,
+        45.0
+      ],
+      "rows_per_sec": 27027027,
+      "sample_output": "125000"
+    },
+    "filter_count_omnibuf_split_named": {
+      "median_ms": 26.0,
+      "runs_ms": [
+        26.0,
+        24.0,
+        29.0,
+        24.0,
+        27.0
+      ],
+      "rows_per_sec": 38461538,
+      "sample_output": "125000"
+    },
+    "filter_count_json_extract_string": {
+      "median_ms": 97.0,
+      "runs_ms": [
+        97.0,
+        104.0,
+        91.0,
+        107.0,
+        95.0
+      ],
+      "rows_per_sec": 10309278,
+      "sample_output": "125000"
+    },
+    "group_by_omnibuf_numeric": {
+      "median_ms": 27.0,
+      "runs_ms": [
+        28.0,
+        29.0,
+        27.0,
+        26.0,
+        27.0
+      ],
+      "rows_per_sec": 37037037,
+      "sample_output": "Tokyo,125000"
+    },
+    "group_by_omnibuf_field0_numeric": {
+      "median_ms": 39.0,
+      "runs_ms": [
+        36.0,
+        36.0,
+        41.0,
+        47.0,
+        39.0
+      ],
+      "rows_per_sec": 25641026,
+      "sample_output": "Tokyo,125000"
+    },
+    "group_by_omnibuf_field0_named": {
+      "median_ms": 44.0,
+      "runs_ms": [
+        44.0,
+        50.0,
+        38.0,
+        39.0,
+        45.0
+      ],
+      "rows_per_sec": 22727273,
+      "sample_output": "Tokyo,125000"
+    },
+    "group_by_omnibuf_split_named": {
+      "median_ms": 27.0,
+      "runs_ms": [
+        26.0,
+        27.0,
+        31.0,
+        27.0,
+        26.0
+      ],
+      "rows_per_sec": 37037037,
       "sample_output": "Tokyo,125000"
     },
     "group_by_json_extract_string": {
-      "median_ms": 111.0,
+      "median_ms": 95.0,
       "runs_ms": [
-        153.0,
-        111.0,
+        91.0,
+        95.0,
         108.0,
-        135.0,
-        105.0
+        105.0,
+        91.0
       ],
-      "rows_per_sec": 9009009,
+      "rows_per_sec": 10526316,
       "sample_output": "Tokyo,125000"
     },
     "filter_count_protoduck_protobuf": {
-      "median_ms": 8801.0,
+      "median_ms": 9647.0,
       "runs_ms": [
-        8717.0,
-        8893.0,
-        8912.0,
-        8541.0,
-        8801.0
+        9807.0,
+        20521.0,
+        9647.0,
+        9226.0,
+        9507.0
       ],
-      "rows_per_sec": 113623,
+      "rows_per_sec": 103659,
       "sample_output": "125000"
     },
     "group_by_protoduck_protobuf": {
-      "median_ms": 10008.0,
+      "median_ms": 9553.0,
       "runs_ms": [
-        8943.0,
-        10008.0,
-        9477.0,
-        10327.0,
-        10280.0
+        9331.0,
+        9823.0,
+        9553.0,
+        9020.0,
+        9982.0
       ],
-      "rows_per_sec": 99920,
+      "rows_per_sec": 104679,
       "sample_output": "Tokyo,125000"
     }
   },
   "summary": {
-    "filter_speedup_omnibuf_numeric_vs_json": 3.79,
-    "group_by_speedup_omnibuf_numeric_vs_json": 3.58,
+    "filter_speedup_omnibuf_numeric_vs_json": 4.04,
+    "group_by_speedup_omnibuf_numeric_vs_json": 3.52,
+    "filter_speedup_omnibuf_split_vs_json": 3.73,
+    "group_by_speedup_omnibuf_split_vs_json": 3.52,
     "uncompressed_size_reduction_pct": 53.5,
     "duckdb_file_size_reduction_pct": 46.9,
-    "filter_speedup_omnibuf_numeric_vs_protoduck": 314.32,
-    "group_by_speedup_omnibuf_numeric_vs_protoduck": 322.84
+    "duckdb_file_size_reduction_split_pct": 46.8,
+    "filter_speedup_omnibuf_numeric_vs_protoduck": 401.96,
+    "group_by_speedup_omnibuf_numeric_vs_protoduck": 353.81
   }
 }

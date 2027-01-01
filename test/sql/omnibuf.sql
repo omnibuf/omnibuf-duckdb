@@ -454,4 +454,245 @@ SELECT assert_true(
     'inline Field #0 inside nested submessage resolves via fallback'
 ) FROM pkt;
 
+-- =========================================================================
+-- 8. External Field #0 schema support (split-metadata storage)
+-- =========================================================================
+
+-- 8a. omnibuf_extract_schema, omnibuf_strip_schema, omnibuf_attach_schema round-trip
+WITH p AS (
+    SELECT payload AS orig FROM golden WHERE filename = 'testdata/peer_update.field0.obuf'
+),
+sh AS (
+    SELECT payload AS shared_orig FROM golden WHERE filename = 'testdata/peer_update.shared.obuf'
+),
+split AS (
+    SELECT
+        p.orig,
+        sh.shared_orig,
+        omnibuf_extract_schema(p.orig) AS sch,
+        omnibuf_strip_schema(p.orig) AS body,
+        omnibuf_attach_schema(omnibuf_strip_schema(p.orig), omnibuf_extract_schema(p.orig)) AS reattached
+    FROM p, sh
+)
+SELECT
+    assert_true(sch IS NOT NULL AND octet_length(sch) > 0, 'extract_schema returns non-empty blob'),
+    assert_true(left(hex(sch), 2) = '19', 'extract_schema emits canonical 0x19 Field #0 tag'),
+    assert_true(omnibuf_valid(sch) = true, 'extracted schema is valid OmniBuf'),
+    assert_true(omnibuf_schema(sch) = omnibuf_schema(orig), 'extracted schema matches original omnibuf_schema'),
+    assert_true(omnibuf_valid(body) = true, 'stripped payload is valid OmniBuf'),
+    assert_true(omnibuf_schema(body) IS NULL, 'stripped payload has no Field #0'),
+    assert_true(octet_length(body) < octet_length(orig), 'stripped payload is smaller than self-describing payload'),
+    assert_true(omnibuf_extract_schema(body) IS NULL, 'extract_schema on stripped payload returns NULL'),
+    assert_true(omnibuf_strip_schema(body) = body, 'strip_schema on payload without Field #0 is identity'),
+    assert_true(omnibuf_valid(reattached) = true, 'attach_schema round-trip validates'),
+    assert_true(omnibuf_schema(reattached) = omnibuf_schema(orig), 'attach_schema round-trip preserves omnibuf_schema'),
+    assert_true(omnibuf_to_json(reattached) = omnibuf_to_json(orig), 'attach_schema round-trip preserves omnibuf_to_json'),
+    -- Attaching new schema to payload that already has Field #0 replaces existing Field #0
+    assert_true(omnibuf_to_json(omnibuf_attach_schema(orig, sch)) = omnibuf_to_json(orig), 'attach_schema strips existing Field #0 before attaching'),
+    assert_true(octet_length(omnibuf_attach_schema(orig, sch)) = octet_length(reattached), 'attach_schema does not duplicate Field #0'),
+    -- NULL / empty schema preservation & edge cases
+    assert_true(omnibuf_attach_schema(orig, NULL) = orig, 'attach_schema(payload, NULL) returns payload unchanged'),
+    assert_true(omnibuf_attach_schema(orig, NULL::BLOB) = orig, 'attach_schema(payload, NULL::BLOB) returns payload unchanged'),
+    assert_true(omnibuf_attach_schema(orig, ''::BLOB) = orig, 'attach_schema(payload, empty) returns payload unchanged'),
+    assert_true(omnibuf_attach_schema(NULL::BLOB, sch) IS NULL, 'attach_schema(NULL, schema) returns NULL'),
+    assert_true(omnibuf_extract_schema(''::BLOB) IS NULL, 'extract_schema on empty message returns NULL'),
+    assert_true(omnibuf_strip_schema(''::BLOB) = ''::BLOB, 'strip_schema on empty message returns empty'),
+    assert_true(omnibuf_strip_schema(sch) = ''::BLOB, 'strip_schema on schema-only blob returns empty'),
+    assert_true(omnibuf_attach_schema(''::BLOB, sch) = sch, 'attach_schema on empty message returns schema'),
+    -- Corrupt / invalid inputs return NULL
+    assert_true(omnibuf_extract_schema('\x08'::BLOB) IS NULL, 'extract_schema on corrupt blob returns NULL'),
+    assert_true(omnibuf_extract_schema('\x19\x05\x35\x21'::BLOB) IS NULL, 'extract_schema on corrupt Field #0 returns NULL'),
+    assert_true(omnibuf_extract_schema('\x01\x01'::BLOB) IS NULL, 'extract_schema on Field #0 WireUint returns NULL'),
+    assert_true(omnibuf_strip_schema('\x08'::BLOB) IS NULL, 'strip_schema on corrupt blob returns NULL'),
+    assert_true(omnibuf_strip_schema('\x19\x05\x35\x21'::BLOB) IS NULL, 'strip_schema on corrupt Field #0 returns NULL'),
+    assert_true(omnibuf_attach_schema('\x08'::BLOB, NULL) IS NULL, 'attach_schema(corrupt, NULL) returns NULL'),
+    assert_true(omnibuf_attach_schema('\x08'::BLOB, sch) IS NULL, 'attach_schema(corrupt, valid_schema) returns NULL'),
+    assert_true(omnibuf_attach_schema(body, '\x08'::BLOB) IS NULL, 'attach_schema(valid, corrupt_schema) returns NULL'),
+    assert_true(omnibuf_attach_schema(body, orig) IS NULL, 'attach_schema rejects schema containing non-Field-#0 fields')
+FROM split;
+
+-- Non-leading Field #0 and multiple Field #0 blocks in extract_schema / strip_schema
+WITH multi_f0 AS (
+    SELECT
+        omnibuf_from_json('{"field_1":"val1"}', false) AS f1,
+        omnibuf_extract_schema(omnibuf_from_json('{"a":"x"}')) AS s_a,
+        omnibuf_extract_schema(omnibuf_from_json('{"b":"y","c":"z"}')) AS s_bc,
+        omnibuf_from_json('{"field_2":"val2"}', false) AS f2
+),
+assembled AS (
+    -- Non-leading Field #0 followed by second Field #0: f1 || s_a || f2 || s_bc
+    SELECT
+        f1 || s_a || f2 || s_bc AS pkt,
+        f1 || f2 AS expected_stripped,
+        s_a || s_bc AS expected_schema
+    FROM multi_f0
+)
+SELECT
+    assert_true(omnibuf_valid(pkt) = true, 'multi non-leading Field #0 packet valid'),
+    assert_true(omnibuf_strip_schema(pkt) = expected_stripped, 'strip_schema strips non-leading & multiple Field #0 blocks preserving wire order'),
+    assert_true(omnibuf_extract_schema(pkt) = expected_schema, 'extract_schema concatenates multiple Field #0 blocks in canonical format'),
+    assert_true(omnibuf_get_text(expected_stripped, 'b', expected_schema) = 'val1', 'multi-block external schema resolves merged names (b -> 1)'),
+    assert_true(omnibuf_get_text(expected_stripped, 'c', expected_schema) = 'val2', 'multi-block external schema resolves merged names (c -> 2)'),
+    assert_true(omnibuf_to_json(expected_stripped, expected_schema) = omnibuf_to_json(pkt), 'to_json(payload, multi_block_schema) matches inline to_json')
+FROM assembled;
+
+-- 8b. All 10 3-arg getters + 2-arg omnibuf_to_json on compact stripped payloads
+WITH p AS (
+    SELECT
+        payload AS orig,
+        omnibuf_extract_schema(payload) AS sch,
+        omnibuf_strip_schema(payload) AS body
+    FROM golden WHERE filename = 'testdata/peer_update.field0.obuf'
+)
+SELECT
+    assert_true(omnibuf_get_uint(body, 'asn', sch) = 64512::UBIGINT, '3-arg get_uint asn'),
+    assert_true(omnibuf_get_text(body, 'router_id', sch) = 'edge-rtr-fra01.core.backbone.net', '3-arg get_text router_id'),
+    assert_true(omnibuf_get_bool(body, 'active', sch) = true, '3-arg get_bool active'),
+    assert_true(omnibuf_get_int(body, 'rssi_dbm', sch) = -62, '3-arg get_int rssi_dbm'),
+    assert_true(abs(omnibuf_get_float(body, 'cpu_load', sch) - 0.42875) < 1e-6, '3-arg get_float cpu_load'),
+    assert_true(omnibuf_get_text(body, 'location.city', sch) = 'Frankfurt', '3-arg get_text location.city'),
+    assert_true(omnibuf_get_text(body, '9.city', sch) = 'Frankfurt', '3-arg get_text mixed 9.city'),
+    assert_true(omnibuf_get_text(body, 'location.3', sch) = 'Frankfurt', '3-arg get_text mixed location.3'),
+    assert_true(omnibuf_get_text(body, '9.3', sch) = 'Frankfurt', '3-arg get_text numeric 9.3'),
+    assert_true(omnibuf_get_uint(body, 'location.rack', sch) = 42::UBIGINT, '3-arg get_uint nested'),
+    assert_true(omnibuf_valid(omnibuf_get_submsg(body, 'location', sch)) = true, '3-arg get_submsg valid'),
+    assert_true(omnibuf_get_text(omnibuf_get_submsg(body, 'location', sch), '3') = 'Frankfurt', '3-arg get_submsg content'),
+    assert_true(omnibuf_wire_type(body, 'location.city', sch) = 'string', '3-arg wire_type nested'),
+    assert_true(omnibuf_wire_type(body, 'tags', sch) = 'array', '3-arg wire_type array'),
+    assert_true(omnibuf_get_array_text(body, 'tags', sch) = ['tier1', 'ebgp', 'eu-central', 'ixp-de-cix'], '3-arg get_array_text'),
+    assert_true(omnibuf_get_array_int(body, 'prefixes', sch) = [167772160, 172032000, 3232235520, 2886729728, 134744072, 134743040], '3-arg get_array_int'),
+    assert_true(omnibuf_to_json(body, sch) = omnibuf_to_json(orig), '2-arg to_json(stripped, schema) matches 1-arg to_json(orig)')
+FROM p;
+
+WITH a AS (
+    SELECT
+        payload AS orig,
+        omnibuf_extract_schema(payload) AS sch,
+        omnibuf_strip_schema(payload) AS body
+    FROM golden WHERE filename = 'testdata/all_wire_types.field0.obuf'
+)
+SELECT
+    assert_true(omnibuf_get_uint(body, 'u32', sch) = 64512::UBIGINT, '3-arg all_wire_types u32'),
+    assert_true(omnibuf_get_int(body, 's64', sch) = -123456789, '3-arg all_wire_types s64'),
+    assert_true(omnibuf_get_bool(body, 'flag_false', sch) = false, '3-arg all_wire_types flag_false'),
+    assert_true(omnibuf_get_bool(body, 'flag_true', sch) = true, '3-arg all_wire_types flag_true'),
+    assert_true(abs(omnibuf_get_float(body, 'f32', sch) - 2.5) < 1e-6, '3-arg all_wire_types f32'),
+    assert_true(abs(omnibuf_get_float(body, 'f64', sch) - 3.141592653589793) < 1e-12, '3-arg all_wire_types f64'),
+    assert_true(omnibuf_get_text(body, 'title', sch) = 'omnibuf-golden-v2', '3-arg all_wire_types title'),
+    assert_true(omnibuf_get_bytes(body, 'raw_bytes', sch) = '\xCA\xFE\xBA\xBE'::BLOB, '3-arg all_wire_types raw_bytes'),
+    assert_true(omnibuf_get_text(body, 'primary.label', sch) = 'primary-sub', '3-arg all_wire_types primary.label'),
+    assert_true(omnibuf_get_array_int(body, 's64_arr', sch) = [-8192, -1, 0, 1, 8192], '3-arg all_wire_types s64_arr'),
+    assert_true(omnibuf_get_array_text(body, 'tags', sch) = ['alpha', 'beta', 'gamma'], '3-arg all_wire_types tags'),
+    assert_true(omnibuf_wire_type(body, 'raw_bytes', sch) = 'bytes', '3-arg all_wire_types wire_type bytes'),
+    assert_true(omnibuf_to_json(body, sch) = omnibuf_to_json(orig), '2-arg all_wire_types to_json matches')
+FROM a;
+
+-- 8c. Precedence, NULL fallback, inline Field #0 override, and invalid/corrupt schema
+WITH base AS (
+    SELECT
+        payload AS f0_pkt,
+        omnibuf_extract_schema(payload) AS sch,
+        omnibuf_strip_schema(payload) AS compact
+    FROM golden WHERE filename = 'testdata/peer_update.field0.obuf'
+),
+override_case AS (
+    -- External schema maps 1->"old_a", 2->"kept_b"
+    -- Payload has inline Field #0 mapping 1->"new_a", plus field 1="hello", field 2="world"
+    SELECT
+        omnibuf_extract_schema(omnibuf_from_json('{"old_a":"x","kept_b":"y"}')) AS ext_sch,
+        omnibuf_from_json('{"new_a":"hello"}') || omnibuf_from_json('{"field_2":"world"}', false) AS inline_pkt
+)
+SELECT
+    -- NULL schema gracefully falls back to 2-arg / 1-arg behavior (special NULL handling!)
+    assert_true(omnibuf_get_text(f0_pkt, 'location.city', NULL) = 'Frankfurt', '3-arg NULL schema falls back to inline Field #0'),
+    assert_true(omnibuf_get_text(f0_pkt, 'location.city', NULL::BLOB) = 'Frankfurt', '3-arg NULL::BLOB schema falls back to inline Field #0'),
+    assert_true(omnibuf_get_text(compact, '9.3', NULL) = 'Frankfurt', '3-arg NULL schema numeric path works on compact payload'),
+    assert_true(omnibuf_get_text(compact, 'location.city', NULL) IS NULL, '3-arg NULL schema named path on compact payload is NULL'),
+    assert_true(omnibuf_get_text(f0_pkt, 'location.city', ''::BLOB) = 'Frankfurt', '3-arg empty schema falls back to inline Field #0'),
+    assert_true(omnibuf_to_json(f0_pkt, NULL) = omnibuf_to_json(f0_pkt), '2-arg to_json(pkt, NULL) falls back to 1-arg'),
+    assert_true(omnibuf_to_json(compact, NULL) = omnibuf_to_json(compact), '2-arg to_json(compact, NULL) falls back to 1-arg'),
+    -- Inline Field #0 overrides external schema while preserving non-overridden external fields
+    assert_true(omnibuf_get_text(inline_pkt, 'new_a', ext_sch) = 'hello', 'inline Field #0 overrides external schema name'),
+    assert_true(omnibuf_get_text(inline_pkt, 'old_a', ext_sch) IS NULL, 'overridden external field name no longer resolves'),
+    assert_true(omnibuf_get_text(inline_pkt, 'kept_b', ext_sch) = 'world', 'non-overridden external schema field still resolves alongside inline Field #0'),
+    assert_true(json_extract_string(omnibuf_to_json(inline_pkt, ext_sch), '$.new_a') = 'hello'
+                AND json_extract_string(omnibuf_to_json(inline_pkt, ext_sch), '$.kept_b') = 'world',
+                '2-arg to_json merges inline Field #0 on top of external schema'),
+    -- Invalid / corrupt external schema returns NULL across all functions (even for numeric paths!)
+    assert_true(omnibuf_get_text(compact, 'location.city', '\x08'::BLOB) IS NULL, 'corrupt schema named path returns NULL'),
+    assert_true(omnibuf_get_text(compact, '9.3', '\x08'::BLOB) IS NULL, 'corrupt schema numeric path returns NULL'),
+    assert_true(omnibuf_get_text(compact, 'location.city', f0_pkt) IS NULL, 'non-Field-#0 full packet as schema returns NULL'),
+    assert_true(omnibuf_get_text(compact, '9.3', f0_pkt) IS NULL, 'non-Field-#0 full packet as schema numeric path returns NULL'),
+    assert_true(omnibuf_get_text(compact, 'location.city', '\x19\x05\x35\x21'::BLOB) IS NULL, 'corrupt inner SchemaMeta returns NULL'),
+    assert_true(omnibuf_get_submsg(compact, 'location', '\x08'::BLOB) IS NULL, '3-arg get_submsg corrupt schema returns NULL'),
+    assert_true(omnibuf_get_array_text(compact, 'tags', '\x08'::BLOB) IS NULL, '3-arg get_array_text corrupt schema returns NULL'),
+    assert_true(omnibuf_get_array_int(compact, 'prefixes', '\x08'::BLOB) IS NULL, '3-arg get_array_int corrupt schema returns NULL'),
+    assert_true(omnibuf_wire_type(compact, 'location.city', '\x08'::BLOB) IS NULL, '3-arg wire_type corrupt schema returns NULL'),
+    assert_true(omnibuf_to_json(compact, '\x08'::BLOB) IS NULL, '2-arg to_json corrupt schema returns NULL'),
+    assert_true(omnibuf_to_json(compact, f0_pkt) IS NULL, '2-arg to_json non-Field-#0 schema returns NULL'),
+    -- NULL payload / NULL path propagation
+    assert_true(omnibuf_get_text(NULL::BLOB, 'location.city', sch) IS NULL, '3-arg NULL payload returns NULL'),
+    assert_true(omnibuf_get_text(compact, NULL::VARCHAR, sch) IS NULL, '3-arg NULL path returns NULL'),
+    assert_true(omnibuf_to_json(NULL::BLOB, sch) IS NULL, '2-arg to_json NULL payload returns NULL')
+FROM base, override_case;
+
+-- 8d. Multi-schema interleaved split table (> 2 chunks: 5,000 rows, varying schemas, NULLs, overrides, corrupt)
+CREATE TEMP TABLE split_multi_schema AS
+WITH s1 AS (
+    SELECT
+        payload AS full_pkt,
+        omnibuf_extract_schema(payload) AS sch,
+        omnibuf_strip_schema(payload) AS body
+    FROM golden WHERE filename = 'testdata/peer_update.field0.obuf'
+),
+s2 AS (
+    SELECT
+        omnibuf_extract_schema(b) AS sch,
+        omnibuf_strip_schema(b) AS body
+    FROM (SELECT omnibuf_from_json('{"location":{"city":"Kyoto"}}') AS b)
+),
+s3 AS (
+    SELECT
+        omnibuf_extract_schema(b) AS sch,
+        omnibuf_strip_schema(b) AS body
+    FROM (SELECT omnibuf_from_json('{"extra":1,"location":{"filler":2,"city":"Zurich"}}') AS b)
+)
+SELECT
+    i,
+    CASE i % 5
+        WHEN 0 THEN s1.sch
+        WHEN 1 THEN s2.sch
+        WHEN 2 THEN s3.sch
+        WHEN 3 THEN NULL::BLOB        -- NULL schema fallback to inline Field #0 in payload
+        ELSE '\x08\xFF'::BLOB         -- corrupt schema -> must return NULL
+    END AS schema,
+    CASE i % 5
+        WHEN 0 THEN s1.body
+        WHEN 1 THEN s2.body
+        WHEN 2 THEN s3.body
+        WHEN 3 THEN s1.full_pkt
+        ELSE s1.body
+    END AS payload,
+    CASE i % 5
+        WHEN 0 THEN 'Frankfurt'
+        WHEN 1 THEN 'Kyoto'
+        WHEN 2 THEN 'Zurich'
+        WHEN 3 THEN 'Frankfurt'
+        ELSE NULL
+    END AS expected_city
+FROM range(5000) t(i), s1, s2, s3;
+
+SELECT assert_true(
+    (SELECT count(*) FROM split_multi_schema WHERE omnibuf_get_text(payload, 'location.city', schema) = expected_city) = 4000
+    AND (SELECT count(*) FROM split_multi_schema WHERE omnibuf_get_text(payload, 'location.city', schema) IS NULL) = 1000
+    AND (SELECT count(*) FROM split_multi_schema WHERE omnibuf_get_text(payload, 'location.city', schema) = 'Frankfurt') = 2000
+    AND (SELECT count(*) FROM split_multi_schema WHERE omnibuf_get_text(payload, 'location.city', schema) = 'Kyoto') = 1000
+    AND (SELECT count(*) FROM split_multi_schema WHERE omnibuf_get_text(payload, 'location.city', schema) = 'Zurich') = 1000
+    AND (SELECT count(*) FROM split_multi_schema WHERE json_extract_string(omnibuf_to_json(payload, schema), '$.location.city') = expected_city) = 4000
+    AND (SELECT count(*) FROM split_multi_schema WHERE omnibuf_to_json(payload, schema) IS NULL) = 1000
+    AND (SELECT count(*) FROM split_multi_schema
+         WHERE omnibuf_get_text(payload, CASE WHEN i % 5 = 0 THEN '9.3' ELSE 'location.city' END, schema) = expected_city) = 4000,
+    '5,000-row multi-schema interleaved split table resolves varying schemas, NULL fallbacks, and corrupt schemas accurately'
+);
+
 SELECT 'ALL_SQL_ASSERTIONS_PASSED' AS status;

@@ -445,29 +445,29 @@ struct ResolvedField {
   return out;
 }
 
-[[nodiscard]] inline std::shared_ptr<omnibuf::SchemaMeta> extract_local_field0(
-    std::span<const uint8_t> msg,
-    omnibuf::DecodeState& state) {
-  std::shared_ptr<omnibuf::SchemaMeta> merged;
+[[nodiscard]] inline bool extract_local_field0(std::span<const uint8_t> msg,
+                                               omnibuf::DecodeState& state,
+                                               std::shared_ptr<omnibuf::SchemaMeta>& out_merged) {
+  out_merged.reset();
   const uint8_t* p = msg.data();
   const uint8_t* const end = p + msg.size();
   while (p < end) {
     uint32_t fnum = 0;
     uint8_t wt = 0;
-    if (!read_tag_fast(p, end, fnum, wt)) return nullptr;
+    if (!read_tag_fast(p, end, fnum, wt)) return false;
     if (fnum == 0) {
-      if (wt != omnibuf::WireSubMsg) return nullptr;
+      if (wt != omnibuf::WireSubMsg) return false;
       size_t len = 0;
-      if (!read_len_fast(p, end, len)) return nullptr;
+      if (!read_len_fast(p, end, len)) return false;
       auto meta_res = omnibuf::decode_schema_meta(std::span<const uint8_t>(p, len), 1, state);
-      if (!meta_res) return nullptr;
-      omnibuf::merge_schema_meta_in_place(merged, std::move(meta_res.value()));
+      if (!meta_res) return false;
+      omnibuf::merge_schema_meta_in_place(out_merged, std::move(meta_res.value()));
       p += len;
       continue;
     }
-    if (!skip_value_fast(p, end, wt)) return nullptr;
+    if (!skip_value_fast(p, end, wt)) return false;
   }
-  return merged;
+  return true;
 }
 
 [[nodiscard]] inline bool find_field_num_by_name(const omnibuf::SchemaMeta* meta,
@@ -483,20 +483,221 @@ struct ResolvedField {
   return false;
 }
 
-// General named/mixed path resolver (handles multiple Field #0 blocks, inline child Field #0s,
-// and multi-segment WireSubMsg concatenation).
+[[nodiscard]] inline bool resolve_parsed_path_against_meta(
+    const ParsedPath& parsed,
+    const omnibuf::SchemaMeta* root_meta,
+    std::array<uint32_t, kMaxPathDepth>& out_nums) noexcept {
+  const omnibuf::SchemaMeta* cur_meta = root_meta;
+  for (size_t level = 0; level < parsed.depth; ++level) {
+    uint32_t target = 0;
+    if (parsed.seg_is_num[level]) {
+      target = parsed.nums[level];
+    } else {
+      if (!find_field_num_by_name(cur_meta, parsed.segs[level], target)) {
+        return false;
+      }
+    }
+    out_nums[level] = target;
+    if (level + 1 < parsed.depth) {
+      if (cur_meta) {
+        auto it = cur_meta->children.find(target);
+        cur_meta = (it != cur_meta->children.end()) ? it->second.get() : nullptr;
+      } else {
+        cur_meta = nullptr;
+      }
+    }
+  }
+  return true;
+}
+
+// Fast check for a single canonical Field #0 WireSubMsg block (0x19 || ByteLen || body)
+// covering the entire `schema` slice with no trailing fields.
+OMNIBUF_ALWAYS_INLINE inline bool extract_single_field0_body(std::span<const uint8_t> schema,
+                                                             const uint8_t*& f0_p,
+                                                             size_t& f0_len) noexcept {
+  if (schema.size() < 2u || schema[0] != 0x19u) return false;
+  const uint8_t* p = schema.data() + 1;
+  const uint8_t* const end = schema.data() + schema.size();
+  size_t len = 0;
+  if (!read_len_fast(p, end, len)) return false;
+  if (p + len != end) return false;
+  f0_p = p;
+  f0_len = len;
+  return true;
+}
+
+// Strictly validates and decodes an external Field #0 schema blob.
+// Empty `schema` is valid and produces `out_meta == nullptr`.
+// Non-empty `schema` must contain ONLY valid top-level Field #0 WireSubMsg block(s)
+// decodable via `omnibuf::decode_schema_meta`.
+[[nodiscard]] inline bool decode_external_schema(std::span<const uint8_t> schema,
+                                                 std::shared_ptr<omnibuf::SchemaMeta>& out_meta) {
+  out_meta.reset();
+  if (schema.empty()) return true;
+  omnibuf::DecodeState state{};
+  if (schema.size() > state.opts.max_message_bytes) return false;
+  size_t pos = 0;
+  const size_t n = schema.size();
+  while (pos < n) {
+    const auto [tag, tn] = omnibuf::decode_varint(schema.subspan(pos));
+    if (tn == 0 || (tag >> 4) > omnibuf::MAX_FIELD_NUMBER) return false;
+    pos += tn;
+    const uint32_t fnum = static_cast<uint32_t>(tag >> 4);
+    const uint8_t wt = static_cast<uint8_t>(tag & 0x0Fu);
+    if (fnum != 0 || wt != omnibuf::WireSubMsg) return false;
+    auto body_res = omnibuf::read_len_slice(schema, pos, 0);
+    if (!body_res) return false;
+    auto meta_res = omnibuf::decode_schema_meta(body_res.value().slice, 1, state);
+    if (!meta_res) return false;
+    omnibuf::merge_schema_meta_in_place(out_meta, std::move(meta_res.value()));
+    pos = body_res.value().next_pos;
+  }
+  return true;
+}
+
+// Extracts all top-level Field #0 WireSubMsg blocks from `payload` in canonical OmniBuf v1
+// wire format (`0x19 || ByteLen || SchemaMeta_body`), validating the entire payload and each
+// Field #0 block via `decode_schema_meta`.
+// Returns false if `payload` has no Field #0 or is malformed/invalid.
+// On success: result is `out_buf` if non-empty, else `out_slice`.
+[[nodiscard]] inline bool extract_schema_bytes(std::span<const uint8_t> payload,
+                                               std::span<const uint8_t>& out_slice,
+                                               std::vector<uint8_t>& out_buf) {
+  out_slice = {};
+  out_buf.clear();
+  omnibuf::DecodeState state{};
+  if (payload.size() > state.opts.max_message_bytes) return false;
+
+  size_t f0_count = 0;
+  size_t pos = 0;
+  const size_t n = payload.size();
+  while (pos < n) {
+    const size_t field_start = pos;
+    const auto [tag, tn] = omnibuf::decode_varint(payload.subspan(pos));
+    if (tn == 0 || (tag >> 4) > omnibuf::MAX_FIELD_NUMBER) return false;
+    pos += tn;
+    const uint32_t fnum = static_cast<uint32_t>(tag >> 4);
+    const uint8_t wt = static_cast<uint8_t>(tag & 0x0Fu);
+    if (fnum == 0) {
+      if (wt != omnibuf::WireSubMsg) return false;
+      auto body_res = omnibuf::read_len_slice(payload, pos, 0);
+      if (!body_res) return false;
+      const auto body = body_res.value().slice;
+      const size_t next_pos = body_res.value().next_pos;
+      auto meta_res = omnibuf::decode_schema_meta(body, 1, state);
+      if (!meta_res) return false;
+
+      const size_t len_varint_bytes = (next_pos - pos) - body.size();
+      const bool is_canonical = (tn == 1u && payload[field_start] == 0x19u &&
+                                 len_varint_bytes == omnibuf::varint_size(body.size()));
+      if (f0_count == 0 && is_canonical) {
+        out_slice = payload.subspan(field_start, next_pos - field_start);
+      } else {
+        if (f0_count == 1 && !out_slice.empty()) {
+          out_buf.assign(out_slice.begin(), out_slice.end());
+          out_slice = {};
+        }
+        out_buf.push_back(0x19u);
+        omnibuf::append_varint(out_buf, body.size());
+        out_buf.insert(out_buf.end(), body.begin(), body.end());
+      }
+      ++f0_count;
+      pos = next_pos;
+      continue;
+    }
+    auto val_res = omnibuf::validate_value(payload, pos, wt, 0, state);
+    if (!val_res) return false;
+    pos = val_res.value();
+  }
+  return f0_count > 0;
+}
+
+// Strips all top-level Field #0 blocks from `payload`, preserving all other fields verbatim in
+// original wire order. Validates payload structure & Field #0 blocks.
+// Fast paths: zero-copy slice when no Field #0 exists or when a single leading Field #0 exists.
+// Returns false on malformed/corrupt input.
+// On success: result is `out_buf` if non-empty, else `out_slice`.
+[[nodiscard]] inline bool strip_schema_bytes(std::span<const uint8_t> payload,
+                                             std::span<const uint8_t>& out_slice,
+                                             std::vector<uint8_t>& out_buf) {
+  out_slice = {};
+  out_buf.clear();
+  omnibuf::DecodeState state{};
+  if (payload.size() > state.opts.max_message_bytes) return false;
+
+  size_t f0_count = 0;
+  size_t first_f0_end = 0;
+  bool building_buf = false;
+
+  size_t pos = 0;
+  const size_t n = payload.size();
+  while (pos < n) {
+    const size_t field_start = pos;
+    const auto [tag, tn] = omnibuf::decode_varint(payload.subspan(pos));
+    if (tn == 0 || (tag >> 4) > omnibuf::MAX_FIELD_NUMBER) return false;
+    pos += tn;
+    const uint32_t fnum = static_cast<uint32_t>(tag >> 4);
+    const uint8_t wt = static_cast<uint8_t>(tag & 0x0Fu);
+    if (fnum == 0) {
+      auto f0_res = omnibuf::validate_field0(payload, pos, wt, 0, state);
+      if (!f0_res) return false;
+      const size_t next_pos = f0_res.value();
+      if (f0_count == 0) {
+        first_f0_end = next_pos;
+        if (field_start > 0) {
+          out_buf.reserve(n - (next_pos - field_start));
+          out_buf.insert(out_buf.end(), payload.begin(),
+                         payload.begin() + static_cast<std::ptrdiff_t>(field_start));
+          building_buf = true;
+        }
+      } else if (!building_buf) {
+        out_buf.reserve(n - first_f0_end);
+        out_buf.insert(out_buf.end(), payload.begin() + static_cast<std::ptrdiff_t>(first_f0_end),
+                       payload.begin() + static_cast<std::ptrdiff_t>(field_start));
+        building_buf = true;
+      }
+      ++f0_count;
+      pos = next_pos;
+      continue;
+    }
+    auto val_res = omnibuf::validate_value(payload, pos, wt, 0, state);
+    if (!val_res) return false;
+    const size_t next_pos = val_res.value();
+    if (building_buf) {
+      out_buf.insert(out_buf.end(), payload.begin() + static_cast<std::ptrdiff_t>(field_start),
+                     payload.begin() + static_cast<std::ptrdiff_t>(next_pos));
+    }
+    pos = next_pos;
+  }
+
+  if (!building_buf) {
+    if (f0_count == 0) {
+      out_slice = payload;
+    } else {
+      out_slice = payload.subspan(first_f0_end);
+    }
+  }
+  return true;
+}
+
+// General named/mixed path resolver (handles external root SchemaMeta fallback, multiple
+// inline Field #0 blocks, inline child Field #0s, and multi-segment WireSubMsg concatenation).
 [[nodiscard]] OMNIBUF_NOINLINE inline ResolvedField resolve_named_path(
     std::span<const uint8_t> packet,
-    const ParsedPath& path) {
+    const ParsedPath& path,
+    std::shared_ptr<omnibuf::SchemaMeta> initial_meta = nullptr) {
   if (!path.valid || path.depth == 0) return {};
 
   omnibuf::DecodeState state{};
   std::span<const uint8_t> cur = packet;
   std::vector<uint8_t> merged_scratch;
-  std::shared_ptr<omnibuf::SchemaMeta> inherited_meta;
+  std::shared_ptr<omnibuf::SchemaMeta> inherited_meta = std::move(initial_meta);
 
   for (size_t level = 0; level < path.depth; ++level) {
-    std::shared_ptr<omnibuf::SchemaMeta> local_meta = extract_local_field0(cur, state);
+    std::shared_ptr<omnibuf::SchemaMeta> local_meta;
+    if (!extract_local_field0(cur, state, local_meta)) {
+      return {};
+    }
     std::shared_ptr<omnibuf::SchemaMeta> active_meta;
     if (inherited_meta && local_meta) {
       active_meta = omnibuf::merge_schema_meta(inherited_meta, local_meta);
@@ -901,6 +1102,91 @@ OMNIBUF_ALWAYS_INLINE inline int resolve_numeric_fast_slice(const uint8_t* p,
     }
   }
   return resolve_named_path(packet, path);
+}
+
+// General path resolver supporting optional external Field #0 `schema` (NULL or empty falls back
+// to 2-arg inline behavior; non-empty invalid `schema` returns empty/NULL).
+[[nodiscard]] inline ResolvedField resolve_path_cached_with_schema(
+    std::span<const uint8_t> packet,
+    std::string_view path_sv,
+    const ParsedPath& path,
+    bool has_schema,
+    std::span<const uint8_t> schema_bytes,
+    Field0PathCache& f0_cache,
+    const Field0CacheEntry*& active_entry) {
+  if (!path.valid) return {};
+  if (!has_schema || schema_bytes.empty()) {
+    return resolve_path_cached(packet, path_sv, path, f0_cache, active_entry);
+  }
+
+  const uint8_t* const pkt_ptr = packet.data();
+  const uint8_t* const pkt_end = pkt_ptr + packet.size();
+
+  const uint8_t* f0_p = nullptr;
+  size_t f0_len = 0;
+  if (extract_single_field0_body(schema_bytes, f0_p, f0_len)) [[likely]] {
+    const Field0CacheEntry* entry = active_entry;
+    if (!entry || entry->f0_len != f0_len || entry->path_len != path_sv.size() ||
+        (path_sv.size() > 0 &&
+         std::memcmp(entry->path_bytes.data(), path_sv.data(), path_sv.size()) != 0) ||
+        !bytes_equal_fast(entry->f0_bytes.data(), f0_p, f0_len)) [[unlikely]] {
+      entry = f0_cache.lookup_or_insert(path_sv, path, f0_p, f0_len);
+      if (entry) active_entry = entry;
+    }
+    if (entry) [[likely]] {
+      if (path.all_numeric) {
+        return resolve_path_cached(packet, path_sv, path, f0_cache, active_entry);
+      }
+      if (entry->resolved) [[likely]] {
+        const uint8_t* cur_p = pkt_ptr;
+        const uint8_t* cur_end = pkt_end;
+        bool saw_f0 = false;
+        bool need_fallback = false;
+        for (size_t level = 0; level + 1 < entry->depth; ++level) {
+          const uint8_t* sub_ptr = nullptr;
+          const uint8_t* sub_end = nullptr;
+          const int d =
+              descend_single_submsg<true>(cur_p, cur_end, entry->nums[level], sub_ptr, sub_end,
+                                          saw_f0);
+          if (saw_f0 || d == 2) [[unlikely]] {
+            need_fallback = true;
+            break;
+          }
+          if (d == 0) return {};
+          cur_p = sub_ptr;
+          cur_end = sub_end;
+        }
+        if (!need_fallback) [[likely]] {
+          const uint32_t final_target = entry->nums[entry->depth - 1];
+          const uint8_t* val_ptr = nullptr;
+          uint8_t wt = 0;
+          const bool ok =
+              locate_leaf_field<true>(cur_p, cur_end, final_target, val_ptr, wt, saw_f0);
+          if (!saw_f0) [[likely]] {
+            if (!ok) return {};
+            ResolvedField out{};
+            out.found = true;
+            out.wire_type = wt;
+            out.final_field_num = final_target;
+            out.parent_msg =
+                std::span<const uint8_t>(cur_p, static_cast<size_t>(cur_end - cur_p));
+            out.val_slice =
+                std::span<const uint8_t>(val_ptr, static_cast<size_t>(cur_end - val_ptr));
+            return out;
+          }
+        }
+      }
+    }
+  }
+
+  std::shared_ptr<omnibuf::SchemaMeta> ext_meta;
+  if (!decode_external_schema(schema_bytes, ext_meta)) {
+    return {};
+  }
+  if (path.all_numeric) {
+    return resolve_path_cached(packet, path_sv, path, f0_cache, active_entry);
+  }
+  return resolve_named_path(packet, path, std::move(ext_meta));
 }
 
 [[nodiscard]] inline const char* wire_type_name(uint8_t wt) noexcept {

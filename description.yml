@@ -1,7 +1,7 @@
 extension:
   name: omnibuf
   description: "Query, validate, splice, and ingest OmniBuf v1 binary payloads and .obuf files in DuckDB"
-  version: 0.1.1
+  version: 0.1.2
   language: C++
   build: cmake
   license: Apache-2.0
@@ -12,7 +12,7 @@ extension:
 
 repo:
   github: omnibuf/omnibuf-duckdb
-  ref: v0.1.1
+  ref: v0.1.2
 
 docs:
   hello_world: |
