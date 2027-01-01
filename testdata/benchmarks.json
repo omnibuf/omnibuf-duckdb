@@ -1,9 +1,9 @@
 {
-  "generated_at": "2027-01-01T08:20:10.683752+00:00",
+  "generated_at": "2027-01-01T10:52:29.196316+00:00",
   "duckdb_version": "v2.0.1 (Cyanoptera) 8d78114e90",
   "platform": "darwin_arm64",
   "rows": 1000000,
-  "runs_per_query": 3,
+  "runs_per_query": 5,
   "storage": {
     "uncompressed_bytes": {
       "omnibuf_shared": 372375000,
@@ -21,121 +21,141 @@
     },
     "duckdb_file_bytes": {
       "omnibuf_shared": 120336384,
-      "omnibuf_field0": 268447744,
+      "omnibuf_field0": 268709888,
       "json": 226504704,
       "omnibuf_shared_vs_json_ratio": 0.531,
-      "omnibuf_field0_vs_json_ratio": 1.185,
-      "protobuf": 100937728
+      "omnibuf_field0_vs_json_ratio": 1.186,
+      "protobuf": 101199872
     }
   },
   "queries": {
     "filter_count_omnibuf_numeric": {
-      "median_ms": 65.0,
+      "median_ms": 28.0,
       "runs_ms": [
-        88.0,
-        65.0,
-        59.0
+        30.0,
+        26.0,
+        25.0,
+        28.0,
+        29.0
       ],
-      "rows_per_sec": 15384615,
+      "rows_per_sec": 35714286,
       "sample_output": "125000"
     },
     "filter_count_omnibuf_field0_numeric": {
-      "median_ms": 172.0,
+      "median_ms": 50.0,
       "runs_ms": [
-        204.0,
-        143.0,
-        172.0
+        50.0,
+        51.0,
+        52.0,
+        43.0,
+        41.0
       ],
-      "rows_per_sec": 5813953,
+      "rows_per_sec": 20000000,
       "sample_output": "125000"
     },
     "filter_count_omnibuf_field0_named": {
-      "median_ms": 488.0,
+      "median_ms": 44.0,
       "runs_ms": [
-        683.0,
-        488.0,
-        360.0
+        42.0,
+        44.0,
+        42.0,
+        49.0,
+        47.0
       ],
-      "rows_per_sec": 2049180,
+      "rows_per_sec": 22727273,
       "sample_output": "125000"
     },
     "filter_count_json_extract_string": {
-      "median_ms": 161.0,
+      "median_ms": 106.0,
       "runs_ms": [
-        161.0,
-        237.0,
-        138.0
+        106.0,
+        100.0,
+        108.0,
+        114.0,
+        102.0
       ],
-      "rows_per_sec": 6211180,
+      "rows_per_sec": 9433962,
       "sample_output": "125000"
     },
     "group_by_omnibuf_numeric": {
-      "median_ms": 68.0,
+      "median_ms": 31.0,
       "runs_ms": [
-        85.0,
-        68.0,
-        58.0
+        38.0,
+        31.0,
+        29.0,
+        28.0,
+        32.0
       ],
-      "rows_per_sec": 14705882,
+      "rows_per_sec": 32258065,
       "sample_output": "Tokyo,125000"
     },
     "group_by_omnibuf_field0_numeric": {
-      "median_ms": 136.0,
+      "median_ms": 37.0,
       "runs_ms": [
-        93.0,
-        136.0,
-        142.0
+        43.0,
+        37.0,
+        36.0,
+        35.0,
+        41.0
       ],
-      "rows_per_sec": 7352941,
+      "rows_per_sec": 27027027,
       "sample_output": "Tokyo,125000"
     },
     "group_by_omnibuf_field0_named": {
-      "median_ms": 335.0,
+      "median_ms": 42.0,
       "runs_ms": [
-        399.0,
-        335.0,
-        319.0
+        39.0,
+        41.0,
+        42.0,
+        46.0,
+        47.0
       ],
-      "rows_per_sec": 2985075,
+      "rows_per_sec": 23809524,
       "sample_output": "Tokyo,125000"
     },
     "group_by_json_extract_string": {
-      "median_ms": 146.0,
+      "median_ms": 111.0,
       "runs_ms": [
-        146.0,
-        156.0,
-        138.0
+        153.0,
+        111.0,
+        108.0,
+        135.0,
+        105.0
       ],
-      "rows_per_sec": 6849315,
+      "rows_per_sec": 9009009,
       "sample_output": "Tokyo,125000"
     },
     "filter_count_protoduck_protobuf": {
-      "median_ms": 8394.0,
+      "median_ms": 8801.0,
       "runs_ms": [
-        8901.0,
-        7468.0,
-        8394.0
+        8717.0,
+        8893.0,
+        8912.0,
+        8541.0,
+        8801.0
       ],
-      "rows_per_sec": 119133,
+      "rows_per_sec": 113623,
       "sample_output": "125000"
     },
     "group_by_protoduck_protobuf": {
-      "median_ms": 8309.0,
+      "median_ms": 10008.0,
       "runs_ms": [
-        9873.0,
-        8309.0,
-        7504.0
+        8943.0,
+        10008.0,
+        9477.0,
+        10327.0,
+        10280.0
       ],
-      "rows_per_sec": 120351,
+      "rows_per_sec": 99920,
       "sample_output": "Tokyo,125000"
     }
   },
   "summary": {
-    "filter_speedup_omnibuf_numeric_vs_json": 2.48,
-    "group_by_speedup_omnibuf_numeric_vs_json": 2.15,
+    "filter_speedup_omnibuf_numeric_vs_json": 3.79,
+    "group_by_speedup_omnibuf_numeric_vs_json": 3.58,
     "uncompressed_size_reduction_pct": 53.5,
     "duckdb_file_size_reduction_pct": 46.9,
-    "filter_speedup_omnibuf_numeric_vs_protoduck": 129.14,
-    "group_by_speedup_omnibuf_numeric_vs_protoduck": 122.19
+    "filter_speedup_omnibuf_numeric_vs_protoduck": 314.32,
+    "group_by_speedup_omnibuf_numeric_vs_protoduck": 322.84
   }
 }

@@ -358,4 +358,100 @@ SELECT assert_true(
     'read_omnibuf framed := true and read_omnibuf_framed across >2048 rows'
 );
 
+-- =========================================================================
+-- 7. Field #0 cache edge cases: multi-schema, variable paths, inline string
+--    lengths (0..16, 32), trailing Field #0 override, and child inline Field #0
+-- =========================================================================
+
+-- 7a. Interleaved multi-schema table where 'location.city' maps to different field numbers
+CREATE TEMP TABLE multi_schema AS
+WITH s1 AS (
+    -- Field #0 maps location=field 9, city=field 3 (from golden peer_update)
+    SELECT payload AS b FROM golden WHERE filename = 'testdata/peer_update.field0.obuf'
+),
+s2 AS (
+    -- Field #0 maps location=field 1, city=field 1
+    SELECT omnibuf_from_json('{"location":{"city":"Kyoto"}}') AS b
+),
+s3 AS (
+    -- Field #0 maps extra=1, location=2, city=2 (after filler=1)
+    SELECT omnibuf_from_json('{"extra":1,"location":{"filler":2,"city":"Zurich"}}') AS b
+)
+SELECT
+    i,
+    CASE i % 3
+        WHEN 0 THEN s1.b
+        WHEN 1 THEN s2.b
+        ELSE s3.b
+    END AS payload,
+    CASE i % 3
+        WHEN 0 THEN 'Frankfurt'
+        WHEN 1 THEN 'Kyoto'
+        ELSE 'Zurich'
+    END AS expected_city
+FROM range(5000) t(i), s1, s2, s3;
+
+SELECT assert_true(
+    (SELECT count(*) FROM multi_schema WHERE omnibuf_get_text(payload, 'location.city') = expected_city) = 5000
+    AND (SELECT count(*) FROM multi_schema WHERE omnibuf_get_text(payload, 'location.city') = 'Kyoto') = 1667
+    AND (SELECT count(*) FROM multi_schema WHERE omnibuf_get_text(payload, 'location.city') = 'Zurich') = 1666
+    AND (SELECT count(*) FROM multi_schema WHERE omnibuf_get_text(payload, 'location.city') = 'Frankfurt') = 1667,
+    'multi-schema Field #0 cache resolves interleaved schemas accurately'
+);
+
+-- 7b. Variable (non-constant) path column across rows
+SELECT assert_true(
+    (SELECT count(*) FROM multi_schema
+     WHERE omnibuf_get_text(payload, CASE WHEN i % 3 = 0 THEN '9.3' ELSE 'location.city' END) = expected_city) = 5000,
+    'variable path column works with mixed numeric and named paths'
+);
+
+-- 7c. Inline duckdb_string_t boundary test (lengths 0..15 and 32) with equality & GROUP BY
+CREATE TEMP TABLE str_lens AS
+WITH vals(s) AS (
+    VALUES (''), ('a'), ('ab'), ('abc'), ('abcd'), ('abcde'), ('abcdef'),
+           ('abcdefg'), ('abcdefgh'), ('abcdefghi'), ('abcdefghij'), ('abcdefghijk'),
+           ('abcdefghijkl'), ('abcdefghijklm'), ('abcdefghijklmn'), ('abcdefghijklmno'),
+           ('0123456789abcdef0123456789abcdef')
+)
+SELECT s, omnibuf_from_json('{"v":"' || s || '"}') AS b FROM vals;
+
+SELECT assert_true(
+    (SELECT count(*) FROM str_lens WHERE omnibuf_get_text(b, 'v') = s AND strlen(omnibuf_get_text(b, 'v')) = strlen(s)) = 17
+    AND (SELECT count(*) FROM (SELECT omnibuf_get_text(b, 'v') AS extracted, count(*) FROM str_lens GROUP BY 1)) = 17,
+    'inlined and heap duckdb_string_t lengths 0..15 and 32 match and group accurately'
+);
+
+-- 7d. Second trailing Field #0 block in root packet overrides field name mapping
+WITH dual_f0 AS (
+    -- First packet defines {"a":"first"} (field 1 = "a"); appending second Field #0 renames field 1 = "b"
+    SELECT omnibuf_from_json('{"a":"first"}') ||
+           omnibuf_splice_clear(omnibuf_from_json('{"b":"second"}'), 1) AS pkt
+)
+SELECT assert_true(
+    omnibuf_get_text(pkt, 'b') = 'first',
+    'trailing second Field #0 block triggers fallback and overrides name mapping'
+) FROM dual_f0;
+
+-- 7e. Inline Field #0 inside a nested submessage (root has no child SchemaMeta)
+WITH child_f0 AS (
+    -- Root: field 1 = WireSubMsg whose payload has its own Field #0 {"city":"Osaka"}
+    SELECT omnibuf_from_json('{"loc":{}}') AS root_skel,
+           omnibuf_from_json('{"city":"Osaka"}') AS inner_msg
+),
+pkt AS (
+    -- Tag for field 1 WireSubMsg = 0x39, length varint (1 byte since inner_msg < 127B), then inner_msg
+    SELECT omnibuf_splice_clear(root_skel, 1) ||
+           '\x39'::BLOB ||
+           unhex(lpad(to_hex(((octet_length(inner_msg) << 1) | 1)::INTEGER), 2, '0')) ||
+           inner_msg AS b
+    FROM child_f0
+)
+SELECT assert_true(
+    omnibuf_valid(b) = true
+    AND omnibuf_get_text(b, 'loc.city') = 'Osaka'
+    AND omnibuf_get_text(b, '1.city') = 'Osaka',
+    'inline Field #0 inside nested submessage resolves via fallback'
+) FROM pkt;
+
 SELECT 'ALL_SQL_ASSERTIONS_PASSED' AS status;
