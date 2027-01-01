@@ -1,0 +1,34 @@
+extension:
+  name: omnibuf
+  description: "Query, validate, splice, and ingest OmniBuf v1 binary payloads and .obuf files in DuckDB"
+  version: 0.1.0
+  language: C++
+  build: cmake
+  license: Apache-2.0
+  maintainers:
+    - sudorandom
+  excluded_platforms: "wasm_mvp;wasm_eh;wasm_threads"
+
+repo:
+  github: omnibuf/omnibuf-duckdb
+  ref: v0.1.0
+
+docs:
+  hello_world: |
+    INSTALL omnibuf FROM community;
+    LOAD omnibuf;
+
+    SELECT
+      omnibuf_valid(payload) AS valid,
+      omnibuf_get_text(payload, '9.3') AS city,
+      omnibuf_get_array_text(payload, '7') AS tags
+    FROM read_omnibuf('testdata/peer_update.field0.obuf');
+  extended_description: |
+    The `omnibuf` DuckDB extension implements the OmniBuf v1 shared SQL contract over
+    DuckDB's stable C Extension API (`C_STRUCT` v1.2.0) and the header-only `omnibuf-cpp`
+    codec. It provides vectorized zero-decode field extraction (`omnibuf_get_*`), full
+    structural and UTF-8 validation (`omnibuf_valid`), schema-less JSON conversion
+    (`omnibuf_to_json`, `omnibuf_from_json`), Field #0 schema inspection (`omnibuf_schema`),
+    in-place wire splicing (`omnibuf_splice_*`), native DuckDB `LIST` extraction
+    (`omnibuf_get_array_int`, `omnibuf_get_array_text`), and raw or length-framed `.obuf`
+    file ingestion (`read_omnibuf`, `read_omnibuf_framed`).

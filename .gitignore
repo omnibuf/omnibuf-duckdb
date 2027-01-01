@@ -1,0 +1,13 @@
+build/
+build-*/
+dist/
+*.duckdb_extension
+*.duckdb_extension.tmp
+*.dylib
+*.so
+*.dll
+*.db
+*.db.wal
+.DS_Store
+__pycache__/
+*.pyc
